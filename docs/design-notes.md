@@ -27,10 +27,12 @@ sessionId
   └─ nothing
 ```
 
-The pointer is the **only** source of a **task title**; there is no workspace scan behind it, by
-decision — see [Why the workspace scan was removed](#why-the-workspace-scan-was-removed-2026-09-17).
-A session the pointer does not name gets the workspace's activity **count** instead, never a title —
-see [The workspace count](#the-workspace-count-2026-09-20).
+The pointer is the **only** source of *this session's* task title; there is no workspace scan
+behind it, by decision — see
+[Why the workspace scan was removed](#why-the-workspace-scan-was-removed-2026-09-17). A session the
+pointer does not name gets the workspace's activity **count** and the list behind it instead —
+never a task of its own. See [The workspace count](#the-workspace-count-2026-09-20) and
+[The workspace list](#the-workspace-list-2026-10-19).
 
 Both cwd sources are synchronous, and both were confirmed in a live dsh process: for the same
 session they returned the same workspace path. The registry matters because it also covers
@@ -79,9 +81,10 @@ workspace's work is invisible exactly where a user starts looking. The fix keeps
 adds the one thing a title-less session can honestly say — how many tasks the workspace holds
 (decision D1 = A in task `09-20-new-session-workspace-task`):
 
-- the reply grows a third shape, `{ status: 'workspace', activeTasks }`, which by construction
-  carries **no** `task`/`title` field — that is what makes "another session's task shown as mine"
-  impossible rather than merely unlikely;
+- the reply grows a third shape, `{ status: 'workspace', activeTasks, tasks }`. `activeTasks` is the
+  count; `tasks` is the same set projected as `{ id, title, status, priority? }`. The shape has no
+  singular `task` field and no `current` marker — that is what makes "another session's task shown
+  as mine" impossible rather than merely unlikely;
 - the count is the same number Claude Code's statusline prints as `N task(s)`; its
   `_count_active_tasks` (`.claude/hooks/statusline.py`) counts every non-`archive` directory that
   holds a `task.json`;
@@ -92,14 +95,38 @@ adds the one thing a title-less session can honestly say — how many tasks the 
 - `0` is not a count: it degrades to the old `none` reply and the cell draws nothing;
 - the pill **leads with a glyph** (R6, user instruction 2026-09-20): an inline 14×14 list-checks svg on
   the platform's figma artboard (`stroke:currentColor`, `aria-hidden`, `focusable="false"`, fixed 14×14
-  `flex:none` box). It is decoration: no handler, no tab stop, so the "not clickable, not a title"
-  contract is intact. The sibling `ollama-usage` pill solves the same slot with a CSS dot
-  (`14px` grid + `7px` `border-radius:50%` `i`); a dot was rejected here because a bare dot reads as a
-  status light rather than as "tasks", while the stroke glyph carries the meaning and matches the
-  official status glyphs' icon language.
+  `flex:none` box). It is decoration in both forms: no handler, no tab stop. The sibling
+  `ollama-usage` pill solves the same slot with a CSS dot (`14px` grid + `7px`
+  `border-radius:50%` `i`); a dot was rejected here because a bare dot reads as a status light
+  rather than as "tasks", while the stroke glyph carries the meaning and matches the official
+  status glyphs' icon language.
 
 Claude Code's statusline itself never names a task it does not own — a fresh session there shows
 only the count — which is why this shape is the one the option list settled on.
+
+### The workspace list (2026-10-19)
+
+The count said that work existed but not which work, so the pill became the list's trigger (user
+request 2026-10-19). Four rules keep that honest:
+
+- **One walk, two answers.** `readWorkspaceTasks` returns the entries; `activeTasks` is that array's
+  length. The count and the dropdown cannot disagree because there is only one traversal, and the
+  dropdown is rendered from the same entries;
+- **Clickable only when there is something to open.** A reply without `tasks` (an older Host), or
+  with a list that does not decode, keeps the plain `span`: no button, no tab stop, no chevron.
+  That also keeps the 10 s poll backward-compatible across a mixed install;
+- **Titles are shown, attribution is not.** The rows are the tasks the count counts, with their
+  states; none is presented as *this session's* task. The menu is the existing dropdown — flat
+  at depth 0, no role chip, nothing highlighted — and inherits the outside-click/Escape dismissal,
+  plus a close when the surface it belongs to disappears (the list empties, or the pill becomes a
+  stand-alone task). An open menu also remembers which pill opened it, so a poll that swaps a
+  workspace list for a task tree cannot flash the other dropdown for a frame;
+- **No status filter**, because the count never had one: a `completed` task is in both the number
+  and the list, and its row says `已完成`. Filtering the menu would make the pill and its own
+  dropdown contradict each other.
+
+The status surface (§4) still drops the list entirely, so a consumer that cannot tell a workspace
+listing from the session's task never receives the list at all.
 
 ---
 
@@ -148,10 +175,10 @@ of hanging the poll.
 
 ### Titles
 
-The pill truncates a title at 48 characters; tree rows do not. The pill is one line in a header
-and has to stay short, while a dropdown row has room and relies on CSS ellipsis — cutting it at 48
-would hide the part that tells two similar titles apart, in the one place the user opened to tell
-them apart.
+The pill truncates a title at 48 characters; tree and workspace rows do not. The pill is one line
+in a header and has to stay short, while a dropdown row has room and relies on CSS ellipsis —
+cutting it at 48 would hide the part that tells two similar titles apart, in the one place the
+user opened to tell them apart.
 
 ---
 
@@ -282,10 +309,17 @@ The two halves talk over one route the Host half owns on the composition's `webS
 //        "children"?: [ … same shape, recursively … ]
 //      }
 //   } }
+//
+// → 200 { "ok": true, "value": {                             // no pointer for this session
+//      "status": "workspace",
+//      "activeTasks": 3,                                      // the count the pill shows
+//      "tasks": [ { "id", "title", "status", "priority"? } ]  // the same set, in directory order
+//   } }
 ```
 
 `current: true` marks only the session's own task; every other row omits the field rather than
-sending `false`. The handler runs four steps, and the order is the design:
+sending `false`. The workspace shape has no singular `task` and no `current` at all: its titles
+are a listing, never an attribution. The handler runs four steps, and the order is the design:
 
 1. **The fence.** `ctx.connection.requestRejection(req)` owns the Host/Origin check (403) and the
    browser-session cookie gate (401); its answer is written verbatim and the handler stops. A
@@ -388,7 +422,7 @@ would want a node ceiling that skips tree building.
 
 ## 6. Development and verification
 
-`npm test` runs four dependency-free harnesses — 254 assertions. `test/integration.test.mjs` is the
+`npm test` runs four dependency-free harnesses — 276 assertions. `test/integration.test.mjs` is the
 one worth keeping even if the others are trimmed: the two unit harnesses each assert against a
 *hand-written* idea of the other half's shapes, so a field rename on one side passes both while the
 pill quietly stops rendering. It reads a real `.trellis` tree with the real Host half and feeds
@@ -423,7 +457,7 @@ consumes, the Host half imports nothing beyond `node:` builtins, and the suite a
 
 ```bash
 node --check lib/index.js && node --check lib/client.js   # both halves parse
-npm test                                                  # 254 assertions, four harnesses
+npm test                                                  # 276 assertions, four harnesses
 ```
 
 The harnesses live in the repository, not in the published tarball — `files` ships only `lib`, the
@@ -432,10 +466,10 @@ icon, the two locale files, the patch, the README, the design notes and the lice
 
 | Harness | Covers |
 |---|---|
-| `test/host.test.mjs` | resolving the task against throwaway workspaces: the pointer as the only title, the workspace count for a session it does not name (scaffold subtracted, `archive` skipped, `0` degrading to `none`), every unusable-pointer state (missing, stale, escaping, corrupt), every tree case, the status surface's value and its fence, and a before/after hash proof that a read never writes |
+| `test/host.test.mjs` | resolving the task against throwaway workspaces: the pointer as the only source of the session's title, the workspace count and its list for a session it does not name (scaffold subtracted, `archive` skipped, `0` degrading to `none`), every unusable-pointer state (missing, stale, escaping, corrupt), every tree case, the status surface's value and its fence, and a before/after hash proof that a read never writes |
 | `test/client.test.mjs` | the bundle contract: id, the `react`-only require, both seats (slot key vs cell id vs order), **the seat-declaration lifetime** (a cell exists only while its seat is declared, and a renamed seat leaves none), the manifest's peer gate and display metadata, locale namespace, stylesheet lifecycle, cross-half constants |
-| `test/cell.test.mjs` | the real cells under a minimal hook runtime: all three task pill shapes, the dropdown and its dismissal routes, the dock cell's blank-session gating (including the stale-state trap the move uncovered), the workspace-count pill, and listener/interval cleanup |
-| `test/integration.test.mjs` | the two halves against each other — the real Host half reads a real `.trellis` tree and that exact reply is fed to the real cell, for both a pointed-at task and a pointer-less session (count pill with its decoration glyph, no role, no click target, nothing at all when the count is 0), so a wire-shape drift cannot pass unnoticed |
+| `test/cell.test.mjs` | the real cells under a minimal hook runtime: all three task pill shapes, both dropdowns (task tree and workspace list) with their dismissal routes, the dock cell's blank-session gating (including the stale-state trap the move uncovered), the count-only reply staying inert, and listener/interval cleanup |
+| `test/integration.test.mjs` | the two halves against each other — the real Host half reads a real `.trellis` tree and that exact reply is fed to the real cell, for both a pointed-at task and a pointer-less session (count pill and its workspace dropdown, no role, nothing at all when the count is 0), so a wire-shape drift cannot pass unnoticed |
 
 | File | Role |
 |---|---|
@@ -506,8 +540,8 @@ no settings. It stores nothing, so uninstalling
 
 In order of likelihood: the workspace has no `.trellis/` or holds no task; no
 `dsh_<sessionId>.json` pointer was written for *this* session, which `task.py create` /
-`task.py start` writes — in that case you should be seeing the workspace **count** instead (see
-§1); another bundle claims one of the two exact routes (the Host logs
+`task.py start` writes — in that case you should be seeing the workspace **count** and its
+task list instead (see §1); another bundle claims one of the two exact routes (the Host logs
 `[trellis-statusline] route unavailable` at boot, and each route degrades on its own); or a dsh
 upgrade moved the seats — in which case the manifest's peer range denies the row at startup with a
 message, rather than mounting a plugin that renders nothing. The plugin never shows a placeholder

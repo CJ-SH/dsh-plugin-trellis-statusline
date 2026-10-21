@@ -396,6 +396,10 @@ check('the workspace count sentence is translated with its {n} placeholder', [
   dictionaries[0].dicts.zh['workspace.count'],
   dictionaries[0].dicts.en['workspace.count'],
 ], ['工作区 {n} 个活动任务', '{n} active task(s) in workspace'])
+check('the workspace list has its own accessible name', [
+  dictionaries[0].dicts.zh['workspace.menu.aria'],
+  dictionaries[0].dicts.en['workspace.menu.aria'],
+], ['工作区活动任务', 'Active tasks in workspace'])
 
 // --- Stylesheet lifecycle ----------------------------------------------------------------
 check('stylesheet injected once', styleTags.length, 1)

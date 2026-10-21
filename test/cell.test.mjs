@@ -569,16 +569,98 @@ const dockOpen = await (async () => {
 check('the dock dropdown opens', menuOf(dockOpen) !== null, true)
 check('no seat needs a dropdown-direction flag', findByClass(menuOf(dockOpen), 'trellis-statusline-menu')?.props?.['data-placement'], undefined)
 
-// The workspace-count reply renders in the dock too — the reason this seat grew a pill at all.
-// A different session id is what re-triggers the request: the hook re-fetches only on a change.
-reply = { ok: true, value: { status: 'workspace', activeTasks: 3 } }
+// The workspace reply renders in the dock too — the reason this seat grew a pill at all — and
+// now opens into the list it counts. A different session id is what re-triggers the request:
+// the hook re-fetches only on a change.
+const WORKSPACE_TASKS = [
+  { id: '09-15-first', title: 'First planning task', status: 'planning', priority: 'P2' },
+  { id: '09-16-second', title: 'Second started task', status: 'in_progress' },
+]
+reply = { ok: true, value: { status: 'workspace', activeTasks: 2, tasks: WORKSPACE_TASKS } }
 const dockCount = await settleWith(DockCell, dockProps(true, OTHER))
-check('the dock renders the workspace count', flatten(dockCount), '工作区 3 个活动任务')
-// Same rule as the header form: the glyph is decoration, the pill stays a span with no tab stop.
-check('the dock count pill is a span carrying one hidden glyph', (() => {
+check('the dock renders the workspace count', flatten(dockCount), '工作区 2 个活动任务')
+// The glyph is still decoration; the pill around it is now the list's trigger.
+check('the dock count pill is a button carrying one hidden glyph', (() => {
   const glyph = findByClass(dockCount, 'trellis-statusline-glyph')
-  return [pillOf(dockCount)?.type, pillOf(dockCount)?.props?.tabIndex, glyph?.type, glyph?.props?.['aria-hidden']]
-})(), ['span', undefined, 'svg', 'true'])
+  return [pillOf(dockCount)?.type, pillOf(dockCount)?.props?.['aria-haspopup'], glyph?.type, glyph?.props?.['aria-hidden']]
+})(), ['button', 'true', 'svg', 'true'])
+check('the count trigger advertises the collapsed list', pillOf(dockCount)?.props?.['aria-expanded'], 'false')
+
+pillOf(dockCount).props.onClick()
+const dockList = await settleWith(DockCell, dockProps(true, OTHER))
+check('clicking the count opens the workspace list', [
+  menuOf(dockList) !== null,
+  menuOf(dockList)?.props?.['aria-label'],
+], [true, '工作区活动任务'])
+check('the list shows every counted task and its real state', flatten(menuOf(dockList)), [
+  '[P2] First planning task · 规划中',
+  'Second started task · 进行中',
+].join(''))
+check('workspace rows are flat peers, none highlighted', [
+  rowIds(menuOf(dockList)),
+  rowDepths(menuOf(dockList)),
+  currentRows(menuOf(dockList)),
+], [['09-15-first', '09-16-second'], ['0', '0'], []])
+check('the expanded trigger says so', pillOf(dockList)?.props?.['aria-expanded'], 'true')
+check('an open workspace list holds the same two dismissal listeners', listenerCount(), 2)
+fireDocument('keydown', { key: 'Escape' })
+check('Escape closes the workspace list', menuOf(await settleWith(DockCell, dockProps(true, OTHER))), null)
+check('and removes its listeners', listenerCount(), 0)
+
+// The workspace menu uses the same document-level dismissal as the tree; the root ref it needs
+// is new for this shape, so the outside click is pinned rather than assumed.
+const outsideCount = await (async () => {
+  pillOf(await settleWith(DockCell, dockProps(true, OTHER))).props.onClick()
+  return settleWith(DockCell, dockProps(true, OTHER))
+})()
+check('the workspace list is open before the outside click', menuOf(outsideCount) !== null, true)
+fireDocument('pointerdown', { target: { tag: 'outside' } })
+check('an outside click closes the workspace list too', menuOf(await settleWith(DockCell, dockProps(true, OTHER))), null)
+
+// A poll that empties the list while the menu is open must close it as well: the surface the
+// document listeners belong to is gone, so leaving them attached would be a leak with no menu.
+reply = { ok: true, value: { status: 'workspace', activeTasks: 1, tasks: [WORKSPACE_TASKS[0]] } }
+intervals.at(-1).callback()
+pillOf(await settleWith(DockCell, dockProps(true, OTHER))).props.onClick()
+check('the workspace list is open before it empties', menuOf(await settleWith(DockCell, dockProps(true, OTHER))) !== null, true)
+reply = { ok: true, value: { status: 'none' } }
+intervals.at(-1).callback()
+check('a poll that empties the list closes the menu and its listeners', [
+  await settleWith(DockCell, dockProps(true, OTHER)),
+  listenerCount(),
+], [null, 0])
+
+// The dock stays mounted when a blank session sends its first message; `enabled` flips false
+// while the hook keeps its last reply. An open menu must not keep its document listeners alive
+// behind a component that now renders nothing.
+reply = { ok: true, value: { status: 'workspace', activeTasks: 2, tasks: WORKSPACE_TASKS } }
+intervals.at(-1).callback()
+pillOf(await settleWith(DockCell, dockProps(true, OTHER))).props.onClick()
+check('the workspace menu is open before the session stops being blank', menuOf(await settleWith(DockCell, dockProps(true, OTHER))) !== null, true)
+check('hiding the dock closes the menu and its listeners', [
+  await settleWith(DockCell, dockProps(false, OTHER)),
+  listenerCount(),
+], [null, 0])
+
+// A Host that predates the list (or a list that failed to decode) keeps the old inert span: a
+// count must never become a button onto an empty menu.
+reply = { ok: true, value: { status: 'workspace', activeTasks: 3 } }
+const legacyCount = await settleWith(DockCell, dockProps(true, SESSION))
+check('a count reply without tasks stays the old inert span', [
+  flatten(legacyCount),
+  pillOf(legacyCount)?.type,
+  pillOf(legacyCount)?.props?.onClick,
+  findByClass(legacyCount, 'trellis-statusline-chevron'),
+], ['工作区 3 个活动任务', 'span', undefined, null])
+// A list that cannot account for the count is treated like one that did not decode: the count
+// still renders, but the pill must not open a menu that contradicts its own sentence.
+reply = { ok: true, value: { status: 'workspace', activeTasks: 3, tasks: [WORKSPACE_TASKS[0]] } }
+const mismatched = await settleWith(DockCell, dockProps(true, OTHER))
+check('a list inconsistent with the count keeps the pill inert', [
+  flatten(mismatched),
+  pillOf(mismatched)?.type,
+  findByClass(mismatched, 'trellis-statusline-chevron'),
+], ['工作区 3 个活动任务', 'span', null])
 reply = readAs(ROOT, treeFor(ROOT.id, nestedTree))
 
 // An ordinary conversation already carries the header pill: this one must stay empty — and free.

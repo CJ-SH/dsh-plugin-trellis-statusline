@@ -10,8 +10,9 @@ Show the active [Trellis](https://github.com/mindfold-ai/Trellis) task of the cu
 - **New-session view**: before the first message has been sent, the pill appears in the composer's dock line just above the input card, sharing that line with the usage pill.
 - The pill reads `[priority] title · status`, and marks the task's role in the task tree (parent task / subtask).
 - When the task belongs to a tree the pill is clickable; the dropdown shows the tree indented in its real shape and highlights the session's task.
+- A session without a task of its own shows the workspace's active-task **count**; clicking the pill opens that list, with a state on every row.
+- The workspace list answers "what work does this workspace hold" — no member of it is presented as the session's own task.
 - Read-only: it never writes to Trellis and never starts, switches or archives a task; when the workspace holds no task it shows nothing.
-- A session without a task of its own shows the workspace's active-task **count** — never another session's task.
 
 ## Install
 
@@ -43,7 +44,7 @@ The pill sits in the session header (right of the session-preset selector), or i
 
 - Stand-alone task: `[P2] Title · 进行中` — no role, no click target, no tab stop.
 - Root of the task tree: `[P1] Title · 进行中 · 父任务`; every other member of the tree, grandchildren included: `... · 子任务`.
-- Session has no task of its own but the workspace does: `工作区 N 个活动任务`, led by a single list icon — no title, no role.
+- Session has no task of its own but the workspace does: `工作区 N 个活动任务`, led by a single list icon. Clicking it opens the workspace's task list — priority, title and state per row, no role, and nothing highlighted as "current".
 
 The display refreshes every 10 s, and immediately when you switch sessions, so `task.py start` / `task.py archive` shows up within one poll.
 
@@ -63,7 +64,7 @@ It stores nothing, so uninstalling needs no cleanup.
 - Needs Node `^22.19.0 || >=24.0.0`.
 - Needs a Trellis-managed workspace: run `trellis init --dsh` in it, and the session's working directory contains `.trellis/`, which is all this plugin reads.
 - No Python and no `trellis` CLI at runtime — it only reads the JSON Trellis writes.
-- The pill's title is truncated to 48 characters, while the rows in the task-tree dropdown are not; the seats it attaches to are dsh internals, so a dsh upgrade may move them.
+- The pill's title is truncated to 48 characters, while the rows in the task-tree and workspace dropdowns are not; the seats it attaches to are dsh internals, so a dsh upgrade may move them.
 
 ## Further reading
 

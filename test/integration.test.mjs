@@ -371,20 +371,27 @@ check('no field of the reply was left unused', [
   reply.value.tree.children[0].title,
 ], ['P2', 'P1', 'Wire the importer'])
 
-// --- A session the pointer does not name: the workspace count, and no title anywhere -------
+// --- A session the pointer does not name: the workspace count and its task list -------------
+// The list carries titles, but never a `task` field: no member of it is presented as *this
+// session's* task, which is the distinction the reply has to preserve.
 const unnamed = await askHost(OTHER_SESSION)
-check('a session without a pointer gets the workspace count', unnamed.parsed.value, {
+check('a session without a pointer gets the workspace count and list', unnamed.parsed.value, {
   status: 'workspace',
   activeTasks: 2,
+  tasks: [
+    { id: ROOT_DIR, title: 'Release 0.2', status: 'in_progress', priority: 'P1' },
+    { id: CHILD_DIR, title: 'Wire the importer', status: 'in_progress', priority: 'P2' },
+  ],
 })
-check('and that reply carries no task at all', Object.hasOwn(unnamed.parsed.value, 'task'), false)
+check('and that reply carries no singular task at all', Object.hasOwn(unnamed.parsed.value, 'task'), false)
 
 const countPill = await settle(60, OTHER_SESSION)
 check('the count renders as the workspace sentence', flatten(countPill), '工作区 2 个活动任务')
-check('the count pill is a plain span with no role chip', [
+check('the count pill is a button with no role chip', [
   findByClass(countPill, 'trellis-statusline-pill')?.type,
   findByClass(countPill, 'trellis-statusline-role'),
-], ['span', null])
+  findByClass(countPill, 'trellis-statusline-pill')?.props?.['aria-haspopup'],
+], ['button', null, 'true'])
 // The outer box is what pins the pill's font metrics (`font:inherit` resolves against
 // `.trellis-statusline`); a count pill rendered without it inherits the host's font size and
 // looks oversized next to the task pill — which is exactly what shipped once.
@@ -392,9 +399,8 @@ check('the count pill keeps the same wrapper the task pill uses', [
   findByClass(countPill, 'trellis-statusline')?.props?.className,
   findByClass(countPill, 'trellis-statusline')?.props?.['data-role'],
 ], ['trellis-statusline', 'none'])
-check('and it opens no menu when clicked', findByClass(countPill, 'trellis-statusline-pill')?.props?.onClick, undefined)
 // The glyph is decoration: one inline 14x14 svg, outside the accessibility tree and unreachable by
-// keyboard, while the pill itself stays the plain non-interactive span R2 describes.
+// keyboard, whether the pill around it is a button or the old plain span.
 check('the count pill leads with a decoration-only glyph', (() => {
   const glyph = findByClass(countPill, 'trellis-statusline-glyph')
   return [glyph?.type, glyph?.props?.['aria-hidden'], glyph?.props?.focusable, glyph?.props?.viewBox, glyph?.props?.tabIndex, glyph?.props?.onClick]
@@ -403,6 +409,23 @@ check('the glyph sits left of the sentence, which is unchanged', [
   findByClass(countPill, 'trellis-statusline-pill')?.children?.[0]?.props?.className,
   findByClass(countPill, 'trellis-statusline-pill')?.children?.[1]?.props?.className,
 ], ['trellis-statusline-glyph', 'trellis-statusline-count'])
+
+findByClass(countPill, 'trellis-statusline-pill').props.onClick()
+const countOpen = await settle(60, OTHER_SESSION)
+const countMenu = findByClass(countOpen, 'trellis-statusline-menu')
+check('clicking the count opens the workspace task list', [
+  countMenu?.props?.['aria-label'],
+  countMenu?.children?.map((row) => row.props.key),
+  countMenu?.children?.map((row) => row.props['data-depth']),
+], ['工作区活动任务', [ROOT_DIR, CHILD_DIR], ['0', '0']])
+check('the list shows every task and its real state', flatten(countMenu), [
+  '[P1] Release 0.2 · 进行中',
+  '[P2] Wire the importer · 进行中',
+].join(''))
+check('no workspace row is highlighted as the session task', countMenu?.children?.map(
+  (row) => row.props['data-current'],
+), ['false', 'false'])
+check('the count trigger reports itself expanded', findByClass(countOpen, 'trellis-statusline-pill')?.props?.['aria-expanded'], 'true')
 
 // A session the Host knows nothing about: no task and no count, so the cell draws nothing.
 const blankPill = await settle(60, 'session-00000000-0000-4000-8000-000000000000')

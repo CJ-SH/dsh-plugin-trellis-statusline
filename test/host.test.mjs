@@ -252,21 +252,26 @@ check('an unknown session does not borrow another session\'s workspace', await (
 const wsPointer = await makeWorkspace('pointer')
 pointAt(wsPointer)
 // A running, started task that no pointer names is not this session's task, so it is never
-// named. Since D1 = A the reply carries the workspace's activity count instead — and no title.
-await writeTask(wsPointer, '09-16-newer', taskJson('Newer in-progress task', 'in_progress', 'P1'))
-check('no pointer means no title, only the workspace count', await read(SESSION), {
+// named as one. Since D1 = A the reply carries the workspace's activity count and the list
+// behind it — the titles are there for the user to see, never as this session's task.
+const newer = { id: '09-16-newer', title: 'Newer in-progress task', status: 'in_progress', priority: 'P1' }
+await writeTask(wsPointer, '09-16-newer', newer)
+check('no pointer means no session title, but the workspace count and list', await read(SESSION), {
   ok: true,
-  value: { status: 'workspace', activeTasks: 1 },
+  value: { status: 'workspace', activeTasks: 1, tasks: [newer] },
 })
-check('the count reply carries no task fields at all', Object.keys((await read(SESSION)).value).sort(), [
+check('the workspace reply has no singular task field', Object.hasOwn((await read(SESSION)).value, 'task'), false)
+check('the workspace reply key set is the documented one', Object.keys((await read(SESSION)).value).sort(), [
   'activeTasks',
   'status',
+  'tasks',
 ])
 
 // A pointer is direct evidence that this session started the task, so what it names is shown
 // unfiltered: even a never-started (`branch: null`) planning task beats every heuristic the
 // scan had, and the scan's status/branch ranking plays no part anymore.
-await writeTask(wsPointer, '09-15-older', { ...taskJson('Older planning task', 'planning', 'P3'), branch: null })
+const older = { id: '09-15-older', title: 'Older planning task', status: 'planning', priority: 'P3' }
+await writeTask(wsPointer, '09-15-older', { ...older, branch: null })
 await writePointer(wsPointer, SESSION, '.trellis/tasks/09-15-older')
 check('an explicit session pointer names the task', (await read(SESSION)).value.task, {
   id: '09-15-older',
@@ -279,20 +284,20 @@ check('an explicit session pointer names the task', (await read(SESSION)).value.
 // back to the workspace count, never to a guess at which task this session might be on.
 // `wsPointer` now holds two tasks: 09-16-newer (in_progress) and 09-15-older (planning).
 await writePointer(wsPointer, SESSION, '.trellis/tasks/does-not-exist')
-check('a stale pointer falls back to the workspace count', await read(SESSION), {
+check('a stale pointer falls back to the workspace count and list', await read(SESSION), {
   ok: true,
-  value: { status: 'workspace', activeTasks: 2 },
+  value: { status: 'workspace', activeTasks: 2, tasks: [older, newer] },
 })
 await writePointer(wsPointer, SESSION, '../../../../etc/passwd')
 check('a pointer escaping .trellis is refused', await read(SESSION), {
   ok: true,
-  value: { status: 'workspace', activeTasks: 2 },
+  value: { status: 'workspace', activeTasks: 2, tasks: [older, newer] },
 })
 await writePointer(wsPointer, SESSION, '.trellis/tasks/09-16-newer')
 await writeFile(join(wsPointer, '.trellis', 'tasks', '09-16-newer', 'task.json'), '{ not json')
-check('a corrupt pointed-at task.json is not counted either', await read(SESSION), {
+check('a corrupt pointed-at task.json is neither counted nor listed', await read(SESSION), {
   ok: true,
-  value: { status: 'workspace', activeTasks: 1 },
+  value: { status: 'workspace', activeTasks: 1, tasks: [older] },
 })
 
 // --- The task tree (design.md §3.3, R6-R9) -----------------------------------------------
@@ -451,9 +456,15 @@ check('a never-started scaffolding task is neither named nor counted', await rea
 // not this session's task, so it is never named — but a *started* task is real work, so it is
 // counted. The scaffold rule exists to hide a never-started artefact, not to hide work.
 await writeTask(wsScaffold, '00-bootstrap-guidelines', { ...scaffold, branch: 'master' })
-check('a started task named like the scaffold is still counted', await read(SESSION), {
+check('a started task named like the scaffold is still counted and listed', await read(SESSION), {
   ok: true,
-  value: { status: 'workspace', activeTasks: 1 },
+  value: {
+    status: 'workspace',
+    activeTasks: 1,
+    tasks: [
+      { id: '00-bootstrap-guidelines', title: 'Bootstrap Guidelines', status: 'in_progress', priority: 'P1' },
+    ],
+  },
 })
 
 // The pointer is the one thing that reports it — status and branch stay irrelevant.
@@ -465,7 +476,7 @@ check('a pointer reports the scaffolding task it names', (await read(SESSION)).v
   priority: 'P1',
 })
 
-// --- The count itself (prd.md R2/R3) -----------------------------------------------------
+// --- The count and its list (prd.md R2/R3) ----------------------------------------------
 const wsCount = await makeWorkspace('count')
 pointAt(wsCount)
 await writeTask(wsCount, '09-15-first', taskJson('First planning task', 'planning', 'P2'))
@@ -473,7 +484,15 @@ await writeTask(wsCount, '09-16-second', taskJson('Second started task', 'in_pro
 await writeTask(wsCount, '09-17-third', taskJson('Third completed task', 'completed', 'P3'))
 // A directory named `archive` is Trellis' park-and-forget month bucket, whatever is inside it.
 await writeTask(wsCount, 'archive', taskJson('Parked task', 'in_progress', 'P1'))
-check('every non-archived task counts, whatever its status', (await read(SESSION)).value.activeTasks, 3)
+const counted = (await read(SESSION)).value
+check('every non-archived task counts, whatever its status', counted.activeTasks, 3)
+check('the list is exactly the tasks the count counts, in directory order', [
+  counted.tasks.map((task) => task.id),
+  counted.tasks.map((task) => task.status),
+], [
+  ['09-15-first', '09-16-second', '09-17-third'],
+  ['planning', 'in_progress', 'completed'],
+])
 await writeTask(wsCount, '00-bootstrap-guidelines', {
   id: '00-bootstrap-guidelines',
   name: '00-bootstrap-guidelines',
@@ -481,7 +500,12 @@ await writeTask(wsCount, '00-bootstrap-guidelines', {
   status: 'in_progress',
   branch: null,
 })
-check('the scaffold is subtracted from that count', (await read(SESSION)).value.activeTasks, 3)
+const afterScaffold = (await read(SESSION)).value
+check('the scaffold is subtracted from the count and the list', [
+  afterScaffold.activeTasks,
+  afterScaffold.tasks.length,
+  afterScaffold.tasks.some((task) => task.id === '00-bootstrap-guidelines'),
+], [3, 3, false])
 
 // Trellis' own walk skips the `archive` directory (`task_store.py`: `candidate.name ==
 // DIR_ARCHIVE`), and so does the tree: a hand-moved child parked under `tasks/archive/` is not
