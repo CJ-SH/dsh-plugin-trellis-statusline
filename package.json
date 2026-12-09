@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-trellis-statusline",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Shows the active Trellis task of the current workspace in the dsh web chat, with parent/subtask roles, a clickable task tree, and a clickable workspace task list for sessions without a task of their own.",
   "icon": "./icon.svg",
   "type": "module",
