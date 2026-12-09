@@ -283,6 +283,40 @@ Two consequences that a harness has to model, because both were once silently wr
    a harness that mounts twice without unloading is modelling something that cannot happen — the
    client harness unloads explicitly and asserts both cells went with it.
 
+### The dropdown portals out of its seat (2026-11-25)
+
+The pill's dropdown used to be a `position: absolute` child of the pill. That stopped painting at
+dsh 0.2.2, because the session title row now wraps the actions seat in a clipping container:
+
+- `dsh-client-ui-conversation/src/client/skeleton/ConversationSession.tsx:150` renders the
+  `.titleCluster` div, and `:205-207` places `renderSlot('conversation.session.header.actions', {})`
+  inside it;
+- `…/skeleton/ConversationRoot.module.css:91-102` gives that cluster `overflow: clip` **and** a
+  `mask-image` fade: everything past its border box is clipped and masked away, so no `z-index`
+  can rescue an in-tree overlay;
+- the seat contract states the rule outright (`…/lib/types/client/contract/slots.d.ts:261`):
+  "overflow is clipped and faded before the utilities, **so overlays must portal**". The composer
+  dock carries the same note (`:341-343`), so both seats are affected, not just the header.
+
+The dropdown is therefore rendered with `ReactDOM.createPortal(menu, document.body)` and placed
+with measured `position: fixed` coordinates: below the pill, or above it when the room below is
+smaller than both the room above and a useful minimum (the dock's pill sits against the viewport's
+bottom edge). Its `scroll`/`resize` listeners exist only while it is open, and dismissal tests the
+pill **and** the menu, because the menu is no longer inside the pill's subtree.
+
+A portal also leaves the pill's **inherited text context** behind: `.trellis-statusline` is what pins
+`12px/18px`, so a menu under `body` renders at the document's size until the rule pins the scale
+itself. Every inherited property the menu depends on has to be restated on the menu, or the next
+portal of any other element will look wrong for the same reason.
+
+`react-dom` needs no manifest entry: it is a platform **seed word**, resolved from the shell's
+frozen module table (`dsh-web-frontend/dist/assets/index-*.js`, the `PLATFORM_MODULES` literal)
+exactly like `react`. Both neighbours in that row do the same thing — `agent-preset` passes
+`portal` to the platform `Menu` (`dsh-client-ui-agent-preset/src/client/AgentPresetSeat.tsx:164-203`),
+and `job-list` portals a fixed menu (`dsh-client-ui-jobs/src/client/JobListAction.tsx:596`,
+`…/JobListAction.module.css:83-101`). The platform `Menu` was not reused here because this
+dropdown is a read-only list (`ul`/`li` with `data-depth`), not a set of selectable actions.
+
 ### Traps that remain, for whoever touches this next
 
 - **A blank bit is not an enable flag.** `useTaskPill(…, enabled)` stops polling without clearing
@@ -546,6 +580,16 @@ task list instead (see §1); another bundle claims one of the two exact routes (
 upgrade moved the seats — in which case the manifest's peer range denies the row at startup with a
 message, rather than mounting a plugin that renders nothing. The plugin never shows a placeholder
 and never reports an error — an absent pill *is* the failure mode, by design.
+
+### The pill is there but its dropdown paints nothing
+
+The menu is in the DOM and never on screen. That is the 0.2.2 clipping regression described in §3
+("The dropdown portals out of its seat"): the seat's container clips and masks its overflow, so an
+in-tree, absolutely positioned menu has zero visible area. Check the loaded bundle still portals —
+in DevTools, `.trellis-statusline-menu` must be a child of `<body>`, not of the pill's box, and it
+must carry inline `top`/`left` (or `bottom`) coordinates. If it sits inside the header cell, an
+older `client.js` is being served: reload the page, and check the `rev=` on the `/plugins/…`
+request changed.
 
 ### It shows the wrong task
 

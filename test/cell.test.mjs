@@ -46,9 +46,19 @@ const storeOf = (component) => {
   }
   return store
 }
+/**
+ * The pill's box and the viewport, as the portaled menu measures them. The cell reads the pill
+ * with `getBoundingClientRect()` and places the menu in viewport coordinates, so the harness owns
+ * both; the dock section below swaps in a card that sits against the viewport's bottom edge.
+ */
+const layout = {
+  rect: { left: 544, top: 14, right: 845, bottom: 36, width: 301, height: 22 },
+  width: 1440,
+  height: 900,
+}
 const reactStub = {
   createElement: (type, props, ...children) => {
-    const node = { type, props: props ?? {}, children: children.flat(Infinity) }
+    const node = { type, props: props ?? {}, children: children.flat(Infinity), getBoundingClientRect: () => layout.rect }
     // React assigns a `ref` prop to its holder during commit; the cell relies on that to tell
     // an inside click from an outside one.
     const ref = node.props.ref
@@ -106,11 +116,13 @@ const listenerCount = () => [...documentListeners.values()].reduce((total, set) 
 const fireDocument = (type, event) => {
   for (const handler of [...(documentListeners.get(type) ?? [])]) handler(event)
 }
-// The dock cell positions nothing, so there is no layout to feed it — the viewport stub exists
-// only so the test can prove no resize listener is ever attached.
+// The dock's menu is portaled and measured like the header's, so the viewport stub has to answer
+// for scroll/resize listeners and for the viewport size the upward branch depends on.
 const viewListeners = new Map()
 const viewListenerCount = () => [...viewListeners.values()].reduce((total, set) => total + set.size, 0)
 const viewStub = {
+  get innerWidth() { return layout.width },
+  get innerHeight() { return layout.height },
   addEventListener(type, handler) {
     const set = viewListeners.get(type) ?? new Set()
     set.add(handler)
@@ -123,6 +135,8 @@ const viewStub = {
 globalThis.document = {
   createElement: () => ({ dataset: {}, textContent: '', remove() {} }),
   head: { append: () => undefined },
+  // The dropdown is portaled here, not into the seat: the seat's own container clips it.
+  body: { tag: 'body' },
   defaultView: viewStub,
   addEventListener(type, handler) {
     const set = documentListeners.get(type) ?? new Set()
@@ -135,8 +149,13 @@ globalThis.document = {
 }
 
 await import(clientUrl.href)
+/** The portal primitive, modelled on react-dom: a wrapper that names its container. */
+const reactDomStub = {
+  createPortal: (node, container) => ({ type: 'portal', props: { container }, children: [node] }),
+}
 const exported = factory((request) => {
   if (request === 'react') return reactStub
+  if (request === 'react-dom') return reactDomStub
   throw new Error(`unexpected require("${request}")`)
 })
 
@@ -315,6 +334,19 @@ const findByClass = (node, className) => {
 /** The clickable pill, or the plain one — the difference is the element type. */
 const pillOf = (tree) => findByClass(tree, 'trellis-statusline-pill')
 const menuOf = (tree) => findByClass(tree, 'trellis-statusline-menu')
+/** The portal that carries the menu — its container is the point of the whole change. */
+const portalOf = (node) => {
+  if (node === null || node === undefined || typeof node !== 'object') return null
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = portalOf(child)
+      if (found !== null) return found
+    }
+    return null
+  }
+  if (node.type === 'portal') return node
+  return portalOf(node.children ?? [])
+}
 const rowIds = (menu) => (menu?.children ?? []).map((row) => row.props.key)
 const rowDepths = (menu) => (menu?.children ?? []).map((row) => row.props['data-depth'])
 const currentRows = (menu) => (menu?.children ?? []).filter((row) => row.props['data-current'] === 'true').map((row) => row.props.key)
@@ -468,6 +500,11 @@ check('the menu is closed to begin with', menuOf(asGrand), null)
 pillOf(asGrand).props.onClick()
 const opened = await settle({ sessionId: SESSION })
 check('clicking opens the menu', menuOf(opened) !== null, true)
+check('the menu is portaled to the document body, not into the seat', portalOf(opened)?.props?.container === document.body, true)
+check('the menu is placed under the pill in viewport coordinates', [
+  menuOf(opened)?.props?.['data-placement'],
+  menuOf(opened)?.props?.style,
+], ['below', { left: '544px', top: '42px', maxHeight: '420px' }])
 check('the trigger now reports itself expanded', pillOf(opened)?.props?.['aria-expanded'], 'true')
 check('the menu lists every member of the tree, root first', rowIds(menuOf(opened)), [
   ROOT.id,
@@ -558,16 +595,23 @@ check('a blank session draws the dock row', dockOf(dock) !== null, true)
 check('the dock pill reads the same task', flatten(dock), '[P1] Parent system · 规划中 · 父任务')
 check('the dock pill requests this session', [calls.length - beforeDock, askedSession(calls.at(-1))], [1, SESSION])
 check('the dock pill is the same clickable shape', pillOf(dock)?.type, 'button')
-// The point of the move: a flow row is laid out by the composer, so nothing is measured and no
-// listener is attached — the collision the measured overlay entry had cannot happen here.
-check('the dock row measures nothing and listens to nothing', viewListenerCount(), 0)
+// The pill itself is a flow row laid out by the composer; only its open menu is measured.
+check('the dock pill holds no listener while its menu is closed', viewListenerCount(), 0)
 
+// The dock pill sits above the input card, against the viewport's bottom edge: its menu has to
+// flip upwards, or the window itself would cut it off where the seat used to.
+layout.rect = { left: 544, top: 820, right: 845, bottom: 842, width: 301, height: 22 }
 const dockOpen = await (async () => {
   pillOf(dock).props.onClick()
   return settleWith(DockCell, dockProps(true))
 })()
 check('the dock dropdown opens', menuOf(dockOpen) !== null, true)
-check('no seat needs a dropdown-direction flag', findByClass(menuOf(dockOpen), 'trellis-statusline-menu')?.props?.['data-placement'], undefined)
+check('a dock pill against the bottom edge opens upwards', [
+  menuOf(dockOpen)?.props?.['data-placement'],
+  menuOf(dockOpen)?.props?.style,
+], ['above', { left: '544px', bottom: '86px', maxHeight: '420px' }])
+layout.rect = { left: 544, top: 14, right: 845, bottom: 36, width: 301, height: 22 }
+check('the open dock menu follows the page', viewListenerCount(), 2)
 
 // The workspace reply renders in the dock too — the reason this seat grew a pill at all — and
 // now opens into the list it counts. A different session id is what re-triggers the request:
@@ -606,6 +650,7 @@ check('an open workspace list holds the same two dismissal listeners', listenerC
 fireDocument('keydown', { key: 'Escape' })
 check('Escape closes the workspace list', menuOf(await settleWith(DockCell, dockProps(true, OTHER))), null)
 check('and removes its listeners', listenerCount(), 0)
+check('closing removes the scroll and resize listeners too', viewListenerCount(), 0)
 
 // The workspace menu uses the same document-level dismissal as the tree; the root ref it needs
 // is new for this shape, so the outside click is pinned rather than assumed.

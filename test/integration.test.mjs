@@ -60,7 +60,13 @@ const storeOf = (component) => {
 }
 const reactStub = {
   createElement: (type, props, ...children) => {
-    const node = { type, props: props ?? {}, children: children.flat(Infinity) }
+    const node = {
+      type,
+      props: props ?? {},
+      children: children.flat(Infinity),
+      // The dropdown is portaled and placed from this box; the values only need to exist.
+      getBoundingClientRect: () => ({ left: 544, top: 14, right: 845, bottom: 36, width: 301, height: 22 }),
+    }
     const ref = node.props.ref
     if (ref !== null && ref !== undefined && typeof ref === 'object') ref.current = node
     return node
@@ -109,6 +115,8 @@ globalThis.window = { __ModuleLoader__: { load: (entry) => { factory = entry.fac
 globalThis.document = {
   createElement: () => ({ dataset: {}, textContent: '', remove() {} }),
   head: { append: () => undefined },
+  // The dropdown is portaled here rather than into the seat that clips it.
+  body: { tag: 'body' },
   querySelector: () => null,
   addEventListener: () => undefined,
   removeEventListener: () => undefined,
@@ -207,6 +215,7 @@ check('the tree nests the child and marks it current', [
 await import(clientUrl.href)
 const client = factory((request) => {
   if (request === 'react') return reactStub
+  if (request === 'react-dom') return { createPortal: (node, container) => ({ type: 'portal', props: { container }, children: [node] }) }
   throw new Error(`unexpected require("${request}")`)
 })
 

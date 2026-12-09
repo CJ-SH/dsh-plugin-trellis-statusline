@@ -57,6 +57,11 @@ const reactStub = {
   useLayoutEffect: () => undefined,
 }
 
+/** The portal primitive, resolved from the platform seed table like `react` itself. */
+const reactDomStub = {
+  createPortal: (node, container) => ({ type: 'portal', props: { container }, children: [node] }),
+}
+
 // --- Fake document (the bundle injects its own stylesheet) ------------------------------
 /** The slice of `document` the bundle touches: it appends one `<style>` and never reads one back. */
 function makeDocument() {
@@ -83,9 +88,10 @@ const required = []
 const exported = factory((request) => {
   required.push(request)
   if (request === 'react') return reactStub
+  if (request === 'react-dom') return reactDomStub
   throw new Error(`unexpected require("${request}")`)
 })
-check('bundle requires only react', required, ['react'])
+check('bundle requires only the two platform seeds it uses', required, ['react', 'react-dom'])
 check('bundle exports apply + inject', [typeof exported.apply, Array.isArray(exported.inject)], ['function', true])
 check('declared services', exported.inject, ['slots', 'locale', 'timer'])
 
@@ -410,6 +416,18 @@ check('stylesheet uses theme tokens only', /var\(--dsw-[a-z0-9-]+\)/.test(styleT
 check('the pill is rounded and tinted (R8)', [
   /\.trellis-statusline-pill\{[^}]*border-radius/.test(styleTags[0].textContent),
   /\.trellis-statusline-pill\{[^}]*background:var\(--dsw-alias-bg-layer-2\)/.test(styleTags[0].textContent),
+], [true, true])
+// The dropdown is portaled out of the seat, so it must not be positioned by its seat any more:
+// a fixed box plus the fallback coordinates is what a shell that cannot measure degrades to.
+check('the dropdown is positioned by the viewport, not by the seat', [
+  /\.trellis-statusline-menu\{[^}]*position:fixed/.test(styleTags[0].textContent),
+  /\.trellis-statusline-menu\{[^}]*position:absolute/.test(styleTags[0].textContent),
+], [true, false])
+// A portaled menu inherits nothing from the pill's box, so the type scale has to be pinned on the
+// menu itself or it silently renders at the document's size.
+check('the portaled dropdown pins the pill type scale', [
+  /\.trellis-statusline-menu\{[^}]*font-size:12px/.test(styleTags[0].textContent),
+  /\.trellis-statusline-menu\{[^}]*line-height:18px/.test(styleTags[0].textContent),
 ], [true, true])
 check('stylesheet carries the dropdown and the tree indent', [
   styleTags[0].textContent.includes('.trellis-statusline-menu{'),
