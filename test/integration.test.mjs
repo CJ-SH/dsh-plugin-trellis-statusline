@@ -170,7 +170,6 @@ const hostServices = {
     get: (id) => (id === SESSION || id === OTHER_SESSION ? { header: { id, cwd: scratch } } : undefined),
   },
   workspaceRegistry: { list: () => [] },
-  connection: { requestRejection: () => undefined },
   webServer: {
     register(route) {
       hostRoutes.set(route.path, route)
@@ -193,13 +192,14 @@ function makeRes() {
   return res
 }
 /** One real request straight into the registered route the browser half calls. */
+const OWNER = { principal: { kind: 'owner' } }
 async function askHost(sessionId, method = 'GET') {
   const res = makeRes()
   const query = sessionId === undefined ? '' : `?sessionId=${encodeURIComponent(sessionId)}`
   const path = '/trellis-statusline/task/read'
   const handler = hostRoutes.get(path)?.handler
   if (handler === undefined) throw new Error(`no route is registered at ${path}`)
-  await handler({ method, url: `${path}${query}`, headers: {} }, res)
+  await handler({ method, url: `${path}${query}`, headers: {} }, res, OWNER)
   return { status: res.status, body: res.body, parsed: res.body === undefined ? undefined : JSON.parse(res.body) }
 }
 

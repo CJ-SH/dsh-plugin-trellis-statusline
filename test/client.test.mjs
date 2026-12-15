@@ -498,8 +498,9 @@ check('the client declares no npm dependency', packageJson.dependencies ?? null,
 // unlisted subpath is unreachable rather than merely undocumented; the icon is read straight off
 // the manifest directory instead, so `exports` has no say in it.
 check('the manifest declares a dsh peer, so an incompatible runtime denies the row', packageJson.peerDependencies, {
-  '@deepseek-ai/dsh': '^0.2.0-rc.1',
+  '@deepseek-ai/dsh': '^0.3.0-rc.2',
 })
+check('the manifest pins the engine range the startup gate reads alone', packageJson.engines?.dsh, '^0.3.0-rc.2')
 check('the manifest declares a relative icon', [
   typeof packageJson.icon,
   packageJson.icon?.startsWith('/') ?? true,

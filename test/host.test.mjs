@@ -37,8 +37,6 @@ const seen = { routes: new Map(), disposed: 0 }
 const services = {
   sessions: { get: (id) => liveSessions[id] },
   workspaceRegistry: { list: () => workspaces },
-  // The trust fence: the route asks it first and serves only when it answers `undefined`.
-  connection: { requestRejection: () => undefined },
   webServer: {
     register(route) {
       seen.routes.set(route.path, route)
@@ -83,39 +81,31 @@ const parseBody = (body) => {
   }
 }
 
+const OWNER = { principal: { kind: 'owner' } }
+
 /**
  * One request through one registered route handler.
  *
  * @param options.sessionId - query value; `undefined` omits the parameter entirely.
  * @param options.method - HTTP method, `GET` unless the case is about the method.
- * @param options.rejection - what the composition's fence answers for this one call.
+ * @param options.peer - the Peer the web server hands the handler; an owner unless the case is
+ *   about authority (`peer: undefined` drives the missing-peer case).
  * @param options.at - the route path to drive, the pill's by default.
  * @returns the status, the headers, the raw body and the parsed envelope.
  */
-async function callRoute({ sessionId, method = 'GET', rejection, at = PILL_PATH } = {}) {
-  const previous = services.connection.requestRejection
-  if (rejection !== undefined) services.connection.requestRejection = rejection
+async function callRoute(options = {}) {
+  const { sessionId, method = 'GET', at = PILL_PATH } = options
+  const peer = 'peer' in options ? options.peer : OWNER
   const res = makeRes()
   const query = sessionId === undefined ? '' : `?sessionId=${encodeURIComponent(sessionId)}`
   const handler = seen.routes.get(at)?.handler
   // A missing route must fail loudly here rather than throw a TypeError two frames down: this
   // harness exists to say *what* is wrong when a route moves.
   if (handler === undefined) throw new Error(`no route is registered at ${at}`)
-  await handler({ method, url: `${at}${query}`, headers: {} }, res)
-  services.connection.requestRejection = previous
+  await handler({ method, url: `${at}${query}`, headers: {} }, res, peer)
   return { status: res.status, headers: res.headers, body: res.body, parsed: parseBody(res.body) }
 }
 
-/** Run one call with the composition's fence seam missing entirely, then put it back. */
-async function withoutFence(run) {
-  const fence = services.connection.requestRejection
-  delete services.connection.requestRejection
-  try {
-    return await run()
-  } finally {
-    services.connection.requestRejection = fence
-  }
-}
 
 /** The envelope of one read: the shape every task assertion below consumes. */
 const read = async (sessionId) => (await callRoute({ sessionId })).parsed
@@ -161,11 +151,11 @@ const pointAt = (cwd) => {
 
 // --- Packaging contract -----------------------------------------------------------------
 check('plugin name is the package name', name, packageJson.name)
-check('inject declares the three required services', inject, ['sessions', 'connection', 'webServer'])
-check('the pill route is registered at the plugin path', (() => {
+check('inject declares the two required services', inject, ['sessions', 'webServer'])
+check('the pill route is registered at the plugin path behind required auth', (() => {
   const route = seen.routes.get(PILL_PATH)
-  return [route?.kind, route?.path]
-})(), ['exact', PILL_PATH])
+  return [route?.kind, route?.path, route?.auth]
+})(), ['exact', PILL_PATH, 'required'])
 check('the route registration is wrapped in an effect', typeof effects[0]?.disposer, 'function')
 
 // A row that throws in `apply` fails the whole plugin tree, so a route that cannot register
@@ -177,7 +167,6 @@ console.error = (message) => logged.push(String(message))
 const throwingCtx = {
   get: () => undefined,
   effect: (callback) => callback(),
-  connection: { requestRejection: () => undefined },
   webServer: {
     register() {
       throw new Error('duplicate route')
@@ -205,7 +194,6 @@ try {
   apply({
     get: () => undefined,
     effect: (callback) => callback(),
-    connection: { requestRejection: () => undefined },
     webServer: {
       register(route) {
         if (route.path === STATUS_PATH) throw new Error(`duplicate route ${route.path}`)
@@ -555,22 +543,22 @@ await writeTask(wsFields, '09-15-fields', { title: 'x'.repeat(80), status: 'in_p
 const long = (await read(SESSION)).value.task.title
 check('a long title is truncated to 48 characters', [long.length, long.endsWith('…')], [48, true])
 
-// --- Protocol: fence first, then the method, then the query ------------------------------
-const fenced = await callRoute({ sessionId: SESSION, rejection: () => 401 })
-const forbidden = await callRoute({ sessionId: SESSION, rejection: () => 403 })
-const fenceless = await withoutFence(() => callRoute({ sessionId: SESSION }))
+// --- Protocol: owner first, then the method, then the query ------------------------------
 const realGet = services.sessions.get
 let touched = false
 services.sessions.get = () => {
   touched = true
   return undefined
 }
-const shortCircuited = await callRoute({ sessionId: SESSION, rejection: () => 401 })
+const nonOwner = await callRoute({ sessionId: SESSION, peer: { principal: { kind: 'guest' } } })
+const peerless = await callRoute({ sessionId: SESSION, peer: undefined })
 services.sessions.get = realGet
-check('401 from the fence is answered verbatim', [fenced.status, fenced.body], [401, 'unauthorized'])
-check('403 from the fence is answered verbatim', [forbidden.status, forbidden.body], [403, 'forbidden'])
-check('a composition without the fence fails closed', [fenceless.status, fenceless.body], [503, 'trust fence unavailable'])
-check('the fence runs before any session is read', [shortCircuited.status, touched], [401, false])
+check('a non-owner peer is refused with 403 in the envelope', [
+  nonOwner.status,
+  nonOwner.parsed,
+], [403, { ok: false, error: { code: 'forbidden', message: 'owner access required' } }])
+check('a missing peer is refused with 403', [peerless.status, peerless.parsed.error.code], [403, 'forbidden'])
+check('the owner check runs before any session is read', [nonOwner.status, peerless.status, touched], [403, 403, false])
 
 const wrongMethod = await callRoute({ sessionId: SESSION, method: 'POST' })
 check('a non-GET method is refused with the method it allows', [wrongMethod.status, wrongMethod.headers.allow], [405, 'GET'])
@@ -601,9 +589,10 @@ await writePointer(wsStatus, SESSION, '.trellis/tasks/09-29-hub')
 const statusOf = (options = {}) => callRoute({ ...options, at: STATUS_PATH }).then((answer) => answer.parsed)
 
 const statusRoute = seen.routes.get(STATUS_PATH)
-check('the status route is registered at its own exact path', [statusRoute?.kind, statusRoute?.path], [
+check('the status route is registered at its own exact path behind required auth', [statusRoute?.kind, statusRoute?.path, statusRoute?.auth], [
   'exact',
   STATUS_PATH,
+  'required',
 ])
 check('each route got its own effect', effects.map((item) => typeof item.disposer), ['function', 'function'])
 check('the status surface reports the session verdict', await statusOf({ sessionId: SESSION }), {
@@ -668,11 +657,11 @@ check('a blank sessionId is still unscoped rather than an error', [
 ], [200, 'unscoped'])
 check('an oversized sessionId is refused on the status route too', (await statusOf({ sessionId: 'x'.repeat(129) })).error.code, 'bad-request')
 
-const statusFenced = await callRoute({ sessionId: SESSION, at: STATUS_PATH, rejection: () => 401 })
-const statusFenceless = await withoutFence(() => callRoute({ sessionId: SESSION, at: STATUS_PATH }))
+const statusNonOwner = await callRoute({ sessionId: SESSION, at: STATUS_PATH, peer: { principal: { kind: 'guest' } } })
+const statusPeerless = await callRoute({ sessionId: SESSION, at: STATUS_PATH, peer: undefined })
 const statusWrongMethod = await callRoute({ sessionId: SESSION, at: STATUS_PATH, method: 'POST' })
-check('the status route asks the same fence first', [statusFenced.status, statusFenced.body], [401, 'unauthorized'])
-check('the status route fails closed without the fence', [statusFenceless.status, statusFenceless.body], [503, 'trust fence unavailable'])
+check('the status route asks for an owner first', [statusNonOwner.status, statusNonOwner.parsed.error.code], [403, 'forbidden'])
+check('the status route refuses a missing peer', [statusPeerless.status, statusPeerless.parsed.error.code], [403, 'forbidden'])
 check('the status route allows GET only', [statusWrongMethod.status, statusWrongMethod.headers.allow], [405, 'GET'])
 check('the status answer is never cached', (await callRoute({ sessionId: SESSION, at: STATUS_PATH })).headers['cache-control'], 'no-store')
 
