@@ -355,11 +355,12 @@ The two halves talk over one route the Host half owns on the composition's `webS
 sending `false`. The workspace shape has no singular `task` and no `current` at all: its titles
 are a listing, never an attribution. The handler runs four steps, and the order is the design:
 
-1. **The fence.** `ctx.connection.requestRejection(req)` owns the Host/Origin check (403) and the
-   browser-session cookie gate (401); its answer is written verbatim and the handler stops. A
-   composition without that seam gets `503` instead, because `webServer` itself carries no
-   authentication (its documented contract) and a route that cannot authenticate must not serve
-   workspace data.
+1. **Admission, then the owner gate.** Both routes are registered with `auth: 'required'`, so
+   `webServer` owns the Host/Origin check and the browser-session cookie gate itself (its
+   answers are 401/403/503) and a refused request never enters the handler. The handler's first
+   business check is authority: a `peer` whose `principal.kind` is not `owner` — or no peer at
+   all — gets `403` in the same JSON envelope, exactly as the shipped `dsh-host-open-in-app`
+   routes gate on `peer?.principal.kind !== 'owner'`.
 2. **The method.** `GET` only; anything else is `405` with `Allow: GET`.
 3. **The query.** `sessionId` must be a non-empty string of at most 128 characters; otherwise
    `400` in the same envelope, so the browser half's decode logic stays one shape.
@@ -404,12 +405,12 @@ Three decisions in that shape are load-bearing:
   *unusable* id is still refused — a typo must not read as "nothing to report" — and `active` is
   omitted rather than sent as `false`, the same convention the tree uses for `current`.
 
-Both routes live behind the fence, both are `exact` (so a request for a path this plugin does not
+Both routes require `auth` and the owner Peer, both are `exact` (so a request for a path this plugin does not
 own falls through to the shell's 404 seat instead of being interpreted), and each is registered in
 its own `ctx.effect` with its own guard: a duplicate `(kind, path)` degrades **one** surface and
 logs it, rather than silently taking the other down with it.
 
-A browserless probe needs the browser's own cookie, because the fence runs first:
+A browserless probe needs the browser's own cookie, because the framework's admission runs first:
 
 ```bash
 curl -s "http://127.0.0.1:3080/trellis-statusline/task/read?sessionId=session-<uuid>" \
@@ -431,10 +432,13 @@ await fetch('/trellis-statusline/task/read?sessionId=session-<uuid>', {
 it registers the physical route on the *connection row's* context, so the shipped row has to inject
 `webServer` first: the bundle had to restate that row's whole `inject` list, and any later patch
 layer writing a different list for the same row would take the channel away with no error at all
-(the symptom is just an absent pill). `requestRejection` gives the identical fence without
-borrowing a row that is not ours; the shipped `dsh-host-open-in-app` registers raw routes the same
-way. The typed alternative — a Typert Remote — needs generated invocation descriptors, and this
-plugin is deliberately dependency-free and buildless.
+(the symptom is just an absent pill). `webServer.register({ auth: 'required' })` is the dsh 0.3
+form of the admission without borrowing a row that is not ours; the shipped `dsh-host-open-in-app`
+registers raw routes the same way. The framework completes the authentication and Host/Origin
+checks before the handler runs, and the handler gates on the `peer` it is handed (until 0.3 this
+plugin called `connection.requestRejection` itself, a seam 0.3 removed). The typed alternative — a
+Typert Remote — needs generated invocation descriptors, and this plugin is deliberately
+dependency-free and buildless.
 
 In practice the pill is its own proof: it is rendered from this route, so a visible pill means
 session → cwd → pointer and the fence all worked.
@@ -477,10 +481,10 @@ Two rules follow, and both are now enforced here:
   |---|---|
   | `SEAT` renamed in `lib/client.js` | `client.test.mjs` 4 named FAILs, `cell.test.mjs` 2, `integration.test.mjs` 1; exit 1 in all three |
   | a `title` added to the status value | `host.test.mjs` 3 FAILs, including `no title can travel on the status surface` |
-  | the peer range changed to `^0.2.0` | `client.test.mjs` FAIL — and the real startup gate denies that range (`dsh-app-boot` `evaluatePluginCompatibility`) |
+  | the engine range changed to `^0.3.0` | `client.test.mjs` FAIL — and the real startup gate denies that range (`dsh-app-boot` `evaluatePluginCompatibility`) |
 
-  The peer range itself was checked against that same real function: `^0.2.0-rc.1` is accepted on
-  `0.2.0-rc.1`, while `^0.2.0`, `^0.1.5-rc.1` and an empty string are denied — prereleases only
+  The engine range itself was checked against that same real function: `^0.3.0-rc.2` is accepted on
+  `0.3.0-rc.2`, while `^0.3.0`, `^0.2.0-rc.1` and an empty string are denied — prereleases only
   participate because the gate passes `includePrerelease: true`, so the caret *must* be written
   against the prerelease itself.
 
@@ -500,7 +504,7 @@ icon, the two locale files, the patch, the README, the design notes and the lice
 
 | Harness | Covers |
 |---|---|
-| `test/host.test.mjs` | resolving the task against throwaway workspaces: the pointer as the only source of the session's title, the workspace count and its list for a session it does not name (scaffold subtracted, `archive` skipped, `0` degrading to `none`), every unusable-pointer state (missing, stale, escaping, corrupt), every tree case, the status surface's value and its fence, and a before/after hash proof that a read never writes |
+| `test/host.test.mjs` | resolving the task against throwaway workspaces: the pointer as the only source of the session's title, the workspace count and its list for a session it does not name (scaffold subtracted, `archive` skipped, `0` degrading to `none`), every unusable-pointer state (missing, stale, escaping, corrupt), every tree case, the status surface's value and its owner gate, and a before/after hash proof that a read never writes |
 | `test/client.test.mjs` | the bundle contract: id, the `react`-only require, both seats (slot key vs cell id vs order), **the seat-declaration lifetime** (a cell exists only while its seat is declared, and a renamed seat leaves none), the manifest's peer gate and display metadata, locale namespace, stylesheet lifecycle, cross-half constants |
 | `test/cell.test.mjs` | the real cells under a minimal hook runtime: all three task pill shapes, both dropdowns (task tree and workspace list) with their dismissal routes, the dock cell's blank-session gating (including the stale-state trap the move uncovered), the count-only reply staying inert, and listener/interval cleanup |
 | `test/integration.test.mjs` | the two halves against each other — the real Host half reads a real `.trellis` tree and that exact reply is fed to the real cell, for both a pointed-at task and a pointer-less session (count pill and its workspace dropdown, no role, nothing at all when the count is 0), so a wire-shape drift cannot pass unnoticed |
@@ -517,16 +521,18 @@ icon, the two locale files, the patch, the README, the design notes and the lice
 
 ## 7. Packaging: the two manifest facts that fail silently
 
-**The peer range is the upgrade guard, and writing it the obvious way disables the plugin.**
-`@deepseek-ai/dsh-app-boot` evaluates every declared `@deepseek-ai/dsh` / `@deepseek-ai/dsh-*`
-peer against the *running* version and **denies the row** when a range does not satisfy it
-(`lib/index.js:286-313`); a package with no `peerDependencies` at all is skipped early and never
-checked — which is how a plugin can be "installed, enabled, and dead" with no diagnostic in the
-UI. `semver.satisfies` runs with `includePrerelease: true`, so `0.2.0-rc.1` lies inside
-`^0.2.0-rc.1` but **not** inside `^0.2.0`: the caret has to be written against the prerelease, and
-that is not a style choice. One peer is enough — the runtime check compares versions, and
-non-`@deepseek-ai` peers (the bundle's `react` baseline, for instance) are not gated at all. This
-plugin imports no `@deepseek-ai/*` module, so `@deepseek-ai/dsh` is the only entry it declares.
+**The engine range is the upgrade guard, and writing it the obvious way disables the plugin.**
+`@deepseek-ai/dsh-app-boot` evaluates the manifest's `engines.dsh` against the *running* version
+and **denies the row** when a range does not satisfy it; an own `engines.dsh` decides alone and
+`peerDependencies` are ignored, while without it every declared `@deepseek-ai/dsh` /
+`@deepseek-ai/dsh-*` peer is checked (`lib/index.js:1448-1461`). A package with neither field at
+all is skipped early and never checked — which is how a plugin can be "installed, enabled, and
+dead" with no diagnostic in the UI. `semver.satisfies` runs with `includePrerelease: true`, so
+`0.3.0-rc.2` lies inside `^0.3.0-rc.2` but **not** inside `^0.3.0`: the caret has to be written
+against the prerelease, and that is not a style choice. This plugin declares both `engines.dsh`
+and the same range as a `@deepseek-ai/dsh` peer: the engine field is the one the gate reads, and
+the peer keeps the npm-level compatibility statement. It imports no `@deepseek-ai/*` module, so
+`@deepseek-ai/dsh` is the only peer it declares; non-`@deepseek-ai` peers are not gated at all.
 
 **Display text lives in `locale/*.json`, not in a manifest `meta`.** The reader
 (`dsh-app-boot/lib/index.js:1860-1999`) resolves `<pkg>/locale/en.json` **through Node's ESM
@@ -577,7 +583,7 @@ In order of likelihood: the workspace has no `.trellis/` or holds no task; no
 `task.py start` writes — in that case you should be seeing the workspace **count** and its
 task list instead (see §1); another bundle claims one of the two exact routes (the Host logs
 `[trellis-statusline] route unavailable` at boot, and each route degrades on its own); or a dsh
-upgrade moved the seats — in which case the manifest's peer range denies the row at startup with a
+upgrade moved the seats — in which case the manifest's engine range denies the row at startup with a
 message, rather than mounting a plugin that renders nothing. The plugin never shows a placeholder
 and never reports an error — an absent pill *is* the failure mode, by design.
 
@@ -621,6 +627,5 @@ This package is [MIT](../LICENSE) © 2026 HenTaiCJN.
 [Trellis](https://github.com/mindfold-ai/Trellis) is a separate project by Mindfold LLC, licensed
 AGPL-3.0-only. This plugin is not affiliated with it, and neither bundles nor derives from its
 code: it reads the `.trellis/` files Trellis writes.
-
 
 

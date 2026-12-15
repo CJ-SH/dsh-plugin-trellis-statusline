@@ -60,7 +60,7 @@ It stores nothing, so uninstalling needs no cleanup.
 
 ## Technical notes
 
-- Needs dsh `0.2.0-rc.1` or a later `0.2.x`, with the `web` profile; on a version mismatch the row is denied at startup with a message, rather than loading a plugin whose seats have moved.
+- Needs dsh `0.3.0-rc.2` or a later `0.3.x` (declared in `engines.dsh`), with the `web` profile; on a version mismatch the row is denied at startup with a message, rather than loading a plugin whose seats have moved.
 - Needs Node `^22.19.0 || >=24.0.0`.
 - Needs a Trellis-managed workspace: run `trellis init --dsh` in it, and the session's working directory contains `.trellis/`, which is all this plugin reads.
 - No Python and no `trellis` CLI at runtime — it only reads the JSON Trellis writes.

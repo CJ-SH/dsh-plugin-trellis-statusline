@@ -60,7 +60,7 @@ dsh plugin --profile web remove dsh-plugin-trellis-statusline
 
 ## 技术说明
 
-- 需要 dsh `0.2.0-rc.1` 或更新的 `0.2.x`，且使用 `web` profile；版本不匹配时该行在启动时被拒绝并给出提示，而不是加载一个席位已经移位的插件。
+- 需要 dsh `0.3.0-rc.2` 或更新的 `0.3.x`（声明在 `engines.dsh` 中），且使用 `web` profile；版本不匹配时该行在启动时被拒绝并给出提示，而不是加载一个席位已经移位的插件。
 - 需要 Node `^22.19.0 || >=24.0.0`。
 - 需要一个 Trellis 托管的工作区：在其中运行 `trellis init --dsh`，会话工作目录里便有 `.trellis/`，这也是插件唯一读取的东西。
 - 运行时不依赖 Python，也不需要 `trellis` CLI——只读 Trellis 写出的 JSON。
